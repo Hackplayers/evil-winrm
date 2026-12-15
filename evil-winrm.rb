@@ -1503,6 +1503,7 @@ class EvilWinRM
                     index_last_folder = source.rindex(/[\\\/]/, source_expr_i)
                     dest = "#{extract_filename(source[0..index_last_folder])}"
                   end
+                  raise 'Unsafe download destination derived from remote path' if source_expr_i != -1 && dest == '..'
                 end
 
                 if dest.match?(/^(\.[\\\/]|\.)$/)
