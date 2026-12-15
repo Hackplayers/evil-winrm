@@ -20,6 +20,9 @@ require 'logger'
 require 'open3'
 require 'shellwords'
 require 'thread'
+require 'socket'
+require 'openssl'
+require 'timeout'
 
 # Constants
 
@@ -547,6 +550,37 @@ class EvilWinRM
   end
 
   # SSL validation
+  def check_server_certificate
+    return unless $ssl
+
+    tcp = nil
+    ssl = nil
+    begin
+      Timeout.timeout(5) do
+        tcp = TCPSocket.new($host, $port.to_i)
+        ssl = OpenSSL::SSL::SSLSocket.new(tcp, OpenSSL::SSL::SSLContext.new)
+        ssl.hostname = $host if ssl.respond_to?(:hostname=) && !is_ip_address?($host)
+        ssl.connect
+
+        cert = ssl.peer_cert
+        return if cert.nil?
+
+        store = OpenSSL::X509::Store.new
+        store.set_default_paths
+        problems = []
+        problems << "certificate is not trusted (#{store.error_string})" unless store.verify(cert, ssl.peer_cert_chain)
+        problems << 'hostname does not match' unless OpenSSL::SSL.verify_certificate_identity(cert, $host)
+        problems << 'certificate has expired' if cert.not_after < Time.now
+        problems << 'certificate is not yet valid' if cert.not_before > Time.now
+        print_message("Server certificate: #{problems.uniq.join(', ')}", TYPE_WARNING, true, $logger) unless problems.empty?
+      end
+    rescue IOError, SystemCallError, OpenSSL::SSL::SSLError, OpenSSL::X509::StoreError, Timeout::Error
+    ensure
+      ssl.close unless ssl.nil?
+      tcp.close unless tcp.nil? || tcp.closed?
+    end
+  end
+
   def check_ssl(pub_key, priv_key)
     pub_key = pub_key.to_s
     priv_key = priv_key.to_s
@@ -1195,6 +1229,7 @@ class EvilWinRM
 
     # SSL checks
     check_ssl($pub_key, $priv_key)
+    check_server_certificate
 
     # Kerberos checks
     if !$user.nil? && !$realm.nil?
